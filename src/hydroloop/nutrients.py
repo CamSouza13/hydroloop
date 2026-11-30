@@ -11,7 +11,8 @@ from scipy.optimize import nnls
 from closedloop.chem import ATOMIC_MASS, molar_mass, parse_formula
 
 __all__ = ["SALTS", "SALT_IONS", "salt_content", "recipe_composition", "Recipe", "solve_recipe",
-           "recipe_ions", "ChargeBalance", "charge_balance", "uptake_rates", "days_to_threshold"]
+           "recipe_ions", "ChargeBalance", "charge_balance", "uptake_rates", "days_to_threshold",
+           "Correction", "correction"]
 
 #: Common fertilizer salts and their formulas. Hydration water is written in parentheses.
 SALTS: dict[str, str] = {
@@ -192,3 +193,58 @@ def days_to_threshold(current_mg_l: float, floor_mg_l: float, uptake_mg_day: flo
     if uptake_mg_day <= 0:
         return float("inf")
     return (current_mg_l - floor_mg_l) * volume_l / uptake_mg_day
+
+
+@dataclass(frozen=True)
+class Correction:
+    """salts_g : mass of each salt to add to the whole reservoir.
+    after_mg_l : concentration of every element after the addition.
+    error_mg_l : concentration after the addition minus target, per targeted element.
+    excess_mg_l : targeted elements already above target before the addition.
+    untargeted_mg_l : concentration added of elements that had no target."""
+
+    salts_g: dict[str, float]
+    after_mg_l: dict[str, float]
+    error_mg_l: dict[str, float]
+    excess_mg_l: dict[str, float]
+    untargeted_mg_l: dict[str, float]
+
+
+def correction(current_mg_l: Mapping[str, float], targets_mg_l: Mapping[str, float], salts: Iterable[str],
+               volume_l: float) -> Correction:
+    """Salt additions that bring a reservoir back toward its targets.
+
+    Minimizes the sum of squared relative errors over the targeted elements,
+    with non-negative salt masses. Overshoot counts as error, so a salt that
+    would push another element above target is used sparingly. Salts can only
+    add nutrients: an element already above target stays above it and is
+    listed in ``excess_mg_l``. The reservoir volume is assumed unchanged.
+    """
+    if volume_l <= 0:
+        raise ValueError("volume_l must be positive")
+    salts = list(salts)
+    elements = list(targets_mg_l)
+    if any(v <= 0 for v in targets_mg_l.values()):
+        raise ValueError("targets must be positive")
+    missing = [el for el in elements if el not in current_mg_l]
+    if missing:
+        raise ValueError(f"current concentration missing for {missing}")
+    if any(current_mg_l[el] < 0 for el in elements):
+        raise ValueError("concentrations must be non-negative")
+    content = [salt_content(s) for s in salts]
+    A = np.array([[c.get(el, 0.0) for c in content] for el in elements])
+    b = np.array([targets_mg_l[el] for el in elements], dtype=float)
+    now = np.array([current_mg_l[el] for el in elements], dtype=float)
+    for el, row, t, c in zip(elements, A, b, now):
+        if c < t and not row.any():
+            raise ValueError(f"no listed salt supplies {el}")
+    x, _ = nnls(A / b[:, None], (b - now) / b)
+    added = recipe_composition({s: float(g) for s, g in zip(salts, x)})
+    after = {el: float(current_mg_l[el]) + added.get(el, 0.0) for el in elements}
+    return Correction(
+        {s: float(g) * volume_l for s, g in zip(salts, x)},
+        after,
+        {el: after[el] - targets_mg_l[el] for el in elements},
+        {el: float(current_mg_l[el]) - targets_mg_l[el] for el in elements if current_mg_l[el] > targets_mg_l[el]},
+        {el: v for el, v in added.items() if el not in targets_mg_l and v > 0},
+    )

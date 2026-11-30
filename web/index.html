@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hydroponic nutrient manager</title>
+<style>
+:root{--fg:#1a1a1a;--mut:#5c5c5c;--line:#d0d0d0;--bg:#fff;--soft:#f4f4f2;--bad:#8a1c1c;--ok:#1d5b2e}
+*{box-sizing:border-box}body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:var(--bg);margin:0}
+main{max-width:960px;margin:0 auto;padding:24px 20px 60px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px}
+p.lead{color:var(--mut);margin:0 0 18px}label{display:block;font-size:13px;color:var(--mut);margin:10px 0 3px}
+input,select,textarea{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:4px;width:100%;background:#fff;color:var(--fg)}
+textarea{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;min-height:150px}
+button{font:inherit;padding:7px 14px;border:1px solid var(--fg);border-radius:4px;background:var(--fg);color:#fff;cursor:pointer;margin:10px 8px 0 0}
+button.alt{background:#fff;color:var(--fg)}table{border-collapse:collapse;width:100%;margin:8px 0;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:5px 10px;border-bottom:1px solid var(--line);font-size:14px}th{font-weight:600;background:var(--soft)}
+td.num,th.num{text-align:right}.error{color:var(--bad);margin:10px 0;font-weight:600}.note{color:var(--mut);font-size:13px}
+.warn{color:var(--bad)}.pass{color:var(--ok);font-weight:600}.fail{color:var(--bad);font-weight:600}
+nav.tabs button{background:#fff;color:var(--fg);margin:0 6px 12px 0}nav.tabs button.on{background:var(--fg);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 16px}.hide{display:none}
+@media print{button,nav.tabs,.noprint{display:none!important}main{padding:0}textarea{display:none}}
+td input{width:100%;min-width:70px}.salts label{display:inline-block;margin:2px 14px 2px 0;color:var(--fg);font-size:14px}.salts input{width:auto;margin-right:5px}
+</style></head><body><main>
+<h1>Hydroponic nutrient manager</h1>
+<p class="lead">Enter two lab assays of the reservoir. The page reports uptake, the days until each nutrient reaches its floor, and the salt additions that return the solution to target. All computation runs in this browser.</p>
+<div class="grid">
+<div><label for="volume">Reservoir volume, L</label><input id="volume" type="number" step="any" min="0"></div>
+<div><label for="days">Days between the two assays</label><input id="days" type="number" step="any" min="0"></div>
+</div>
+<h2>Assays and targets (mg/L of each element)</h2>
+<table id="grid"><thead><tr><th>Element</th><th>Target</th><th>Previous assay</th><th>Current assay</th><th>Added between assays, mg</th><th>Floor</th></tr></thead><tbody></tbody></table>
+<p class="note">Leave a row blank to ignore that element. Target and current assay are needed for a correction. Previous assay and days are needed for uptake. A floor is needed for the forecast.</p>
+<h2>Salts on hand</h2>
+<div class="salts" id="salts"></div>
+<button id="go">Calculate</button><button class="alt" id="example">Load example</button><button class="alt" id="print">Print</button>
+<div id="error" class="error" role="alert"></div>
+<div id="out"></div>
+<p class="note">Method: uptake is a mass balance between the two assays at constant volume. The forecast holds that uptake rate constant. The correction minimizes the sum of squared relative errors against the targets with non-negative salt masses, so an exact match is not always possible. The page does not predict EC or pH, and it has no micronutrient salts. The example targets are the element concentrations of the Hoagland solution. The example assays, volume, and floors are arbitrary.</p>
+</main>
+<script src="nutrients.js"></script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var ELEMENTS = ["N", "P", "K", "Ca", "Mg", "S"], COLS = ["target", "previous", "current", "added", "floor"];
+  $("grid").querySelector("tbody").innerHTML = ELEMENTS.map(function (el) {
+    return "<tr><td>" + el + "</td>" + COLS.map(function (c) { return '<td><input type="number" step="any" min="0" data-el="' + el + '" data-col="' + c + '" aria-label="' + el + " " + c + '"></td>'; }).join("") + "</tr>"; }).join("");
+  var DEFAULT_ON = ["potassium nitrate", "calcium nitrate tetrahydrate", "magnesium sulfate heptahydrate", "monopotassium phosphate"];
+  $("salts").innerHTML = Object.keys(Nutrients.SALTS).map(function (s) {
+    return '<label><input type="checkbox" value="' + s + '"' + (DEFAULT_ON.indexOf(s) >= 0 ? " checked" : "") + ">" + s + " (" + Nutrients.SALTS[s] + ")</label>"; }).join("");
+  function val(el, col) { var v = document.querySelector('input[data-el="' + el + '"][data-col="' + col + '"]').value; return v === "" ? null : Number(v); }
+  function set(el, col, v) { document.querySelector('input[data-el="' + el + '"][data-col="' + col + '"]').value = v; }
+  function fmt(v, d) { if (!isFinite(v)) return "no depletion"; var a = Math.abs(v); return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(d === undefined ? 2 : d); }
+  function table(head, rows) {
+    return "<table><thead><tr>" + head.map(function (c, i) { return "<th" + (i ? ' class="num"' : "") + ">" + c + "</th>"; }).join("") + "</tr></thead><tbody>" +
+      rows.map(function (r) { return "<tr>" + r.map(function (c, i) { return "<td" + (i ? ' class="num"' : "") + ">" + c + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table>";
+  }
+  function calc() {
+    var volume = Number($("volume").value), days = $("days").value === "" ? null : Number($("days").value), h = "", warn = [];
+    if (!(volume > 0)) throw new Error("Enter the reservoir volume.");
+    var rows = [];
+    ELEMENTS.forEach(function (el) {
+      var prev = val(el, "previous"), cur = val(el, "current"), floor = val(el, "floor");
+      if (prev === null || cur === null) return;
+      if (days === null) throw new Error("Enter the days between the two assays.");
+      var u = Nutrients.uptake(prev, cur, days, volume, val(el, "added") || 0);
+      var left = floor === null ? null : Nutrients.daysToThreshold(cur, floor, u, volume);
+      if (u < 0) warn.push(el + " rose between the assays by more than the recorded additions. Check for an unrecorded addition, a volume change, or an assay error.");
+      if (left === 0) warn.push(el + " is at or below its floor now.");
+      rows.push([el, fmt(u), fmt(u / volume, 3), left === null ? "" : fmt(left, 1)]);
+    });
+    if (rows.length) h += "<h2>Uptake and forecast</h2>" + table(["Element", "Uptake, mg per day", "Drawdown, mg/L per day", "Days until floor"], rows);
+    var targets = {}, current = {};
+    ELEMENTS.forEach(function (el) { var t = val(el, "target"), c = val(el, "current"); if (t !== null && c !== null) { targets[el] = t; current[el] = c; } });
+    if (Object.keys(targets).length) {
+      var salts = Array.prototype.map.call(document.querySelectorAll("#salts input:checked"), function (i) { return i.value; });
+      if (!salts.length) throw new Error("Select at least one salt.");
+      var c = Nutrients.correction(current, targets, salts, volume);
+      var used = salts.filter(function (s) { return c.salts_g[s] > 1e-9; });
+      h += "<h2>Correction for the whole reservoir</h2>" + (used.length ? table(["Salt", "Add, g"], used.map(function (s) { return [s, fmt(c.salts_g[s])]; })) : "<p>No addition is needed.</p>");
+      h += table(["Element", "Target", "Now", "After addition", "Difference from target"], Object.keys(targets).map(function (el) {
+        return [el, fmt(targets[el]), fmt(current[el]), fmt(c.after_mg_l[el]), (c.error_mg_l[el] >= 0 ? "+" : "") + fmt(c.error_mg_l[el])]; }));
+      Object.keys(c.excess_mg_l).forEach(function (el) { warn.push(el + " is " + fmt(c.excess_mg_l[el]) + " mg/L above target. Salts cannot lower it. Dilution or a solution change would."); });
+      Object.keys(targets).forEach(function (el) { if (!(el in c.excess_mg_l) && Math.abs(c.error_mg_l[el]) > 0.05 * targets[el]) warn.push(el + " stays more than 5 percent from target with the selected salts."); });
+      Object.keys(c.untargeted_mg_l).forEach(function (el) { warn.push("The addition also adds " + fmt(c.untargeted_mg_l[el]) + " mg/L of " + el + ", which has no target."); });
+    }
+    if (!h) throw new Error("Enter a target and a current assay, or two assays, for at least one element.");
+    h += "<h2>Notes</h2><ul>" + (warn.length ? warn.map(function (w) { return '<li class="warn">' + w + "</li>"; }).join("") : "<li>None.</li>") + "</ul>";
+    $("out").innerHTML = h;
+  }
+  function run() { $("error").textContent = ""; $("out").innerHTML = ""; try { calc(); } catch (e) { $("error").textContent = e.message; } }
+  $("go").addEventListener("click", run);
+  $("print").addEventListener("click", function () { window.print(); });
+  $("example").addEventListener("click", function () {
+    var ex = { N: [210, 205, 150, 30], P: [31, 30, 24, 5], K: [235, 230, 170, 40], Ca: [200, 198, 180, 40], Mg: [48.6, 48, 42, 10], S: [64, 64, 58, 10] };
+    $("volume").value = 100; $("days").value = 7;
+    ELEMENTS.forEach(function (el) { set(el, "target", ex[el][0]); set(el, "previous", ex[el][1]); set(el, "current", ex[el][2]); set(el, "added", ""); set(el, "floor", ex[el][3]); });
+    run();
+  });
+})();
+</script></body></html>

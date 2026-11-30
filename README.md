@@ -58,6 +58,20 @@ Lamp efficacy and radiation use efficiency are required inputs. State whether th
 
 `stagger` divides a growing area among equal plantings so that harvests arrive at a steady interval, and returns the planting calendar.
 
+### Reservoir correction
+
+```python
+c = hl.correction(current_mg_l={"N": 150, "K": 170}, targets_mg_l={"N": 210, "K": 235},
+                  salts=["potassium nitrate", "calcium nitrate tetrahydrate"], volume_l=100)
+c.salts_g, c.after_mg_l, c.error_mg_l, c.excess_mg_l, c.untargeted_mg_l
+```
+
+Overshoot counts as error, so a salt that would push another element past its target is used sparingly. Salts cannot lower a concentration: an element above target is reported in `excess_mg_l`.
+
+## Nutrient manager (browser)
+
+`web/index.html` takes two lab assays, targets, and floors. It reports uptake, days until each element reaches its floor, and the salt additions for the whole reservoir. `web/nutrients.js` is a port of the nutrient functions with its own non-negative least squares solver. `tests/test_web_nutrients.py` compares it with the Python package and with SciPy.
+
 ## Validation
 
 - The four stock solutions of Hoagland solution (1) have the tabulated masses per litre (202, 472, 493, and 136 g/L), computed from the salt formulas.

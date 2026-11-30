@@ -117,3 +117,34 @@ def test_stagger_rounds_cohorts_up():
     assert s.cohorts == 5
     with pytest.raises(ValueError):
         hl.stagger(cycle_days=7, interval_days=14, total_area_m2=1, yield_kg_m2=1, start=date(2026, 1, 1), horizon_days=30)
+
+
+def test_correction_restores_a_depleted_hoagland_solution():
+    targets = {"N": 210, "K": 235, "Ca": 200, "P": 31, "S": 64, "Mg": 48.6}
+    recipe = {"potassium nitrate": 0.5055, "calcium nitrate tetrahydrate": 1.1807,
+              "magnesium sulfate heptahydrate": 0.4930, "monopotassium phosphate": 0.1361}
+    full = hl.recipe_composition(recipe)
+    current = {el: 0.6 * full[el] for el in targets}
+    c = hl.correction(current, {el: full[el] for el in targets}, list(recipe), volume_l=50)
+    for salt, grams in recipe.items():
+        assert c.salts_g[salt] == pytest.approx(0.4 * grams * 50, rel=1e-6)
+    assert max(abs(e) for e in c.error_mg_l.values()) < 1e-6
+    assert c.excess_mg_l == {} and c.untargeted_mg_l == {}
+
+
+def test_correction_reports_excess_and_does_not_feed_it():
+    targets = {"N": 210, "K": 235}
+    c = hl.correction({"N": 150, "K": 300}, targets, ["potassium nitrate", "calcium nitrate tetrahydrate"], volume_l=10)
+    assert c.excess_mg_l == {"K": pytest.approx(65)}
+    assert c.salts_g["potassium nitrate"] == pytest.approx(0, abs=1e-9)
+    assert c.after_mg_l["N"] == pytest.approx(210, rel=1e-6)
+    assert "Ca" in c.untargeted_mg_l
+
+
+def test_correction_rejects_bad_input():
+    with pytest.raises(ValueError, match="no listed salt supplies"):
+        hl.correction({"N": 1}, {"N": 10}, ["potassium chloride"], 10)
+    with pytest.raises(ValueError, match="missing"):
+        hl.correction({}, {"N": 10}, ["potassium nitrate"], 10)
+    with pytest.raises(ValueError, match="volume_l"):
+        hl.correction({"N": 1}, {"N": 10}, ["potassium nitrate"], 0)
