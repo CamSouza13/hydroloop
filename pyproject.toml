@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hydroloop"
+version = "0.1.0"
+description = "Mass-balance tools for hydroponic and vertical farming systems"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Cameron Souza" }]
+keywords = ["hydroponics", "vertical farming", "nutrient solution", "controlled environment agriculture"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "pandas>=2.0", "closedloop @ git+https://github.com/CamSouza13/closedloop"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hydroloop"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
